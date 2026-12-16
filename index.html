@@ -6,7 +6,8 @@
 <meta name="theme-color" content="#0f3d2e">
 <title>OTTO</title>
 <style>
-  :root { --bg:#0f3d2e; --card:#16523d; --ink:#f4f7f2; --muted:#a9c7b8; --accent:#9be7b4; --warn:#ffcf70; --bad:#ff8a80; }
+  :root { --bg:#0f3d2e; --card:#16523d; --ink:#f4f7f2; --muted:#a9c7b8; --accent:#9be7b4; --warn:#ffcf70; --bad:#ff8a80;
+          --rough:#1d6148; --fair:#3f9a5f; --green:#7fe08f; --sand:#e8d49a; --water:#5aa8e6; --teebox:#c9e8c0; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html,body { margin:0; background:var(--bg); color:var(--ink);
     font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
@@ -15,19 +16,29 @@
   h1 { font-size:28px; letter-spacing:4px; margin:0; }
   .sub { color:var(--muted); font-size:13px; }
   .card { background:var(--card); border-radius:18px; padding:18px; margin-top:14px; }
-  .hole { display:flex; justify-content:space-between; font-size:22px; font-weight:700; }
-  .par { color:var(--muted); font-weight:600; }
+  .hole { display:flex; justify-content:space-between; align-items:baseline; font-size:22px; font-weight:700; }
+  .par { color:var(--muted); font-weight:600; font-size:17px; }
   .big { font-size:96px; font-weight:800; text-align:center; line-height:1; margin:14px 0 4px;
     font-variant-numeric:tabular-nums; }
   .big small { font-size:22px; color:var(--muted); font-weight:600; margin-left:4px; }
   .fb { display:flex; justify-content:space-between; font-size:20px; color:var(--muted);
     font-variant-numeric:tabular-nums; }
   .fb b { color:var(--ink); }
+  .source { text-align:center; font-size:12px; color:var(--muted); margin-top:8px; }
   .row { display:flex; gap:10px; margin-top:14px; }
   button { flex:1; font:inherit; font-size:18px; font-weight:700; border:0; border-radius:14px;
     padding:16px; background:var(--accent); color:#0b2a20; }
   button.secondary { background:#245f49; color:var(--ink); }
   button:disabled { opacity:.4; }
+  .picker { display:grid; grid-template-columns:repeat(6,1fr); gap:8px; margin-top:12px; }
+  .picker button { padding:12px 0; font-size:17px; border-radius:12px; background:#245f49; color:var(--ink); }
+  .picker button.on { background:var(--accent); color:#0b2a20; }
+  .picker-head { display:flex; justify-content:space-between; align-items:baseline; }
+  .picker-head span { font-weight:700; }
+  .map-wrap { display:flex; justify-content:center; margin-top:6px; }
+  #map { width:100%; max-height:62vh; background:var(--rough); border-radius:12px; }
+  .legend { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:12px; color:var(--muted); margin-top:10px; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px; }
   .status { display:grid; grid-template-columns:auto 1fr; gap:6px 12px; font-size:14px; }
   .status dt { color:var(--muted); }
   .status dd { margin:0; text-align:right; }
@@ -41,22 +52,42 @@
 <main>
   <header>
     <h1>OTTO</h1>
-    <span class="sub">phone link</span>
+    <span class="sub" id="courseName">phone link</span>
   </header>
 
   <section class="card" aria-live="polite">
     <div class="hole"><span id="hole">HOLE –</span><span class="par" id="par"></span></div>
     <div class="big"><span id="centre">–</span><small>yd</small></div>
     <div class="fb"><span>Front <b id="front">–</b></span><span>Back <b id="back">–</b></span></div>
+    <div class="source" id="source"></div>
   </section>
 
   <div class="row">
     <button id="connect">Connect to OTTO</button>
   </div>
   <div class="row">
-    <button class="secondary" id="prev" disabled>◀ Prev hole</button>
-    <button class="secondary" id="next" disabled>Next hole ▶</button>
+    <button class="secondary" id="prev">◀ Prev hole</button>
+    <button class="secondary" id="next">Next hole ▶</button>
   </div>
+
+  <section class="card">
+    <div class="picker-head"><span>Choose hole</span><span class="sub">tap if OTTO has the wrong hole</span></div>
+    <div class="picker" id="picker"></div>
+  </section>
+
+  <section class="card">
+    <div class="picker-head"><span id="mapTitle">Hole map</span>
+      <span class="sub" id="mapLen"></span></div>
+    <div class="map-wrap"><svg id="map" role="img" aria-label="Hole layout"></svg></div>
+    <div class="legend">
+      <span><i style="background:var(--green)"></i>Green</span>
+      <span><i style="background:var(--fair)"></i>Fairway</span>
+      <span><i style="background:var(--sand)"></i>Bunker</span>
+      <span><i style="background:var(--water)"></i>Water</span>
+      <span><i style="background:#fff;border-radius:50%"></i>You</span>
+    </div>
+    <div class="row"><button class="secondary" id="showOnOtto" disabled>Show this map on OTTO</button></div>
+  </section>
 
   <section class="card">
     <dl class="status">
@@ -69,10 +100,12 @@
   </section>
 
   <p class="note">
-    Keep this page open with the screen on while you play: iPhones pause location and Bluetooth
+    Keep this page open with the screen on while you play: phones pause location and Bluetooth
     for pages in the background. On iPhone, open this page in the <b>Bluefy</b> browser
-    (Safari has no Web Bluetooth). Course data: © OpenStreetMap contributors.
+    (Safari has no Web Bluetooth). Without OTTO connected, tap "Use phone only" to range from the phone.
+    <span id="attrib">Course data © OpenStreetMap contributors.</span>
   </p>
+  <div class="row"><button class="secondary" id="phoneOnly">Use phone only</button></div>
 </main>
 
 <script>
@@ -81,10 +114,12 @@ const SVC    = '7a1f0001-0770-4f75-8d6e-6f74746f0001';
 const LOC    = '7a1f0002-0770-4f75-8d6e-6f74746f0001';
 const CMD    = '7a1f0003-0770-4f75-8d6e-6f74746f0001';
 const STATUS = '7a1f0004-0770-4f75-8d6e-6f74746f0001';
+const CMD_NEXT = 1, CMD_PREV = 2, CMD_SET = 3, CMD_MAP = 4;
 
 const $ = id => document.getElementById(id);
 let device = null, locChar = null, cmdChar = null;
 let watchId = null, latest = null, busy = false, sentCount = 0, wakeLock = null;
+let course = null, viewHole = 1, here = null, connected = false;
 
 function log(msg) {
   const t = new Date().toLocaleTimeString();
@@ -92,6 +127,111 @@ function log(msg) {
   el.textContent = `${t} ${msg}\n` + el.textContent.slice(0, 2000);
 }
 function setState(id, text, cls) { const el = $(id); el.textContent = text; el.className = cls || ''; }
+
+// ---- Course data (course.json sits next to this page) ---------------------
+async function loadCourse() {
+  try {
+    const r = await fetch('course.json', { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    course = await r.json();
+    $('courseName').textContent = course.course.replace(/ Golf Course$/i, '');
+    $('attrib').textContent = 'Course data ' + (course.attribution || '© OpenStreetMap contributors') + '.';
+    buildPicker();
+    showHole(course.holes[0].hole);
+  } catch (e) {
+    log('No course.json found next to this page – hole picker and maps need it (' + e.message + ')');
+    buildPicker();
+  }
+}
+function holeData(n) { return course ? course.holes.find(h => h.hole === n) : null; }
+
+function buildPicker() {
+  const p = $('picker');
+  p.innerHTML = '';
+  const nums = course ? course.holes.map(h => h.hole) : Array.from({ length: 18 }, (_, i) => i + 1);
+  for (const n of nums) {
+    const b = document.createElement('button');
+    b.textContent = n;
+    b.dataset.hole = n;
+    b.addEventListener('click', () => chooseHole(n));
+    p.appendChild(b);
+  }
+}
+
+function chooseHole(n) {
+  showHole(n);
+  if (cmdChar) sendCmd(CMD_SET, n);   // OTTO switches and flashes up the map
+}
+
+function showHole(n) {
+  viewHole = n;
+  for (const b of $('picker').children) b.classList.toggle('on', +b.dataset.hole === n);
+  const h = holeData(n);
+  $('hole').textContent = 'HOLE ' + n;
+  $('par').textContent = h && h.par ? 'PAR ' + h.par : '';
+  $('mapTitle').textContent = 'Hole ' + n + (h && h.par ? ' · Par ' + h.par : '');
+  $('mapLen').textContent = h ? h.length_yd + ' yd' : '';
+  drawMap();
+  if (!connected) updateLocalDistances();
+}
+
+// ---- Distances worked out on the phone (when OTTO isn't connected) -------
+function yards(a, b) {
+  const R = 6371008.8, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+  const s = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(s)) / 0.9144;
+}
+function updateLocalDistances() {
+  const h = holeData(viewHole);
+  if (!h || !here || !phoneOnly) return;
+  $('centre').textContent = Math.round(yards(here, h.centre));
+  $('front').textContent = Math.round(yards(here, h.front));
+  $('back').textContent = Math.round(yards(here, h.back));
+  $('source').textContent = 'worked out on this phone';
+}
+
+// ---- Hole map (tee at the bottom, green at the top) -----------------------
+function toHole(h, p) {   // lat/lon -> metres in the hole's frame
+  const R = 6371008.8, rad = Math.PI / 180, f = h.frame;
+  const x = (p.lon - f.lon0) * rad * R * Math.cos(f.lat0 * rad);
+  const y = (p.lat - f.lat0) * rad * R;
+  return { along: x * f.ux + y * f.uy, across: x * f.uy - y * f.ux };
+}
+function drawMap() {
+  const svg = $('map');
+  const h = holeData(viewHole);
+  if (!h) { svg.innerHTML = ''; svg.setAttribute('viewBox', '0 0 100 160'); return; }
+  const [aMin, aMax, cMin, cMax] = h.box;
+  const W = cMax - cMin, H = aMax - aMin;
+  const X = c => (c - cMin).toFixed(1), Y = a => (aMax - a).toFixed(1);
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const style = {
+    water:   'fill:var(--water);stroke:#3d86c2',
+    fairway: 'fill:var(--fair);stroke:none',
+    tee:     'fill:var(--teebox);stroke:none',
+    bunker:  'fill:var(--sand);stroke:#c7b072',
+    green:   'fill:var(--green);stroke:#5cc46e',
+  };
+  let out = '';
+  for (const f of h.features) {
+    const pts = f.p.map(([a, c]) => X(c) + ',' + Y(a)).join(' ');
+    out += `<polygon points="${pts}" style="${style[f.t] || ''};stroke-width:${W / 250}"/>`;
+  }
+  const line = h.line.map(([a, c]) => X(c) + ',' + Y(a)).join(' ');
+  out += `<polyline points="${line}" fill="none" stroke="#fff" stroke-opacity=".75"
+           stroke-width="${W / 120}" stroke-dasharray="${W / 40} ${W / 50}" stroke-linecap="round"/>`;
+  const fl = toHole(h, h.centre);
+  out += `<circle cx="${X(fl.across)}" cy="${Y(fl.along)}" r="${W / 90}" fill="#0b2a20"/>`;
+  if (here) {
+    const p = toHole(h, here);
+    if (p.along >= aMin && p.along <= aMax && p.across >= cMin && p.across <= cMax) {
+      out += `<circle cx="${X(p.across)}" cy="${Y(p.along)}" r="${W / 22}" fill="#fff" fill-opacity=".25"/>
+              <circle cx="${X(p.across)}" cy="${Y(p.along)}" r="${W / 55}" fill="#fff" stroke="#0b2a20" stroke-width="${W / 200}"/>`;
+    }
+  }
+  svg.innerHTML = out;
+}
 
 // ---- Bluetooth ----------------------------------------------------------
 async function connect() {
@@ -125,16 +265,18 @@ async function openGatt() {
   const st = await svc.getCharacteristic(STATUS);
   st.addEventListener('characteristicvaluechanged', e => showStatus(new TextDecoder().decode(e.target.value)));
   await st.startNotifications();
+  connected = true;
   setState('bt', 'connected', 'ok');
   $('connect').textContent = 'Connected';
   $('connect').disabled = true;
-  $('prev').disabled = $('next').disabled = false;
+  $('showOnOtto').disabled = false;
   log('Connected to ' + (device.name || 'OTTO'));
 }
 
 async function onDisconnected() {
   locChar = cmdChar = null;
-  $('prev').disabled = $('next').disabled = true;
+  connected = false;
+  $('showOnOtto').disabled = true;
   setState('bt', 'reconnecting…', 'warn');
   log('Disconnected – trying to reconnect');
   for (let i = 0; i < 5 && device; i++) {
@@ -178,26 +320,29 @@ async function pump() {
   }
 }
 
-async function sendCmd(code) {
+async function sendCmd(code, arg) {
   if (!cmdChar) return;
-  try { await write(cmdChar, new Uint8Array([code])); }
+  const bytes = arg === undefined ? new Uint8Array([code]) : new Uint8Array([code, arg]);
+  try { await write(cmdChar, bytes); }
   catch (e) { log('Command failed: ' + e.message); }
 }
 
 function showStatus(s) {
   const p = s.split(',');
+  const hole = +(p[0] === 'nofix' ? p[1] : p[0]);
+  if (hole && hole !== viewHole) showHole(hole);
   if (p[0] === 'nofix') {
-    $('hole').textContent = 'HOLE ' + p[1];
     $('centre').textContent = '–'; $('front').textContent = '–'; $('back').textContent = '–';
+    $('source').textContent = 'OTTO is waiting for a position';
     return;
   }
-  const [hole, par, c, f, b] = p;
-  $('hole').textContent = 'HOLE ' + hole;
-  $('par').textContent = par !== '0' ? 'PAR ' + par : '';
+  const [, , c, f, b] = p;
   $('centre').textContent = c; $('front').textContent = f; $('back').textContent = b;
+  $('source').textContent = 'from OTTO';
 }
 
 // ---- Phone GPS ----------------------------------------------------------
+let phoneOnly = false;
 function startGps() {
   if (watchId !== null) return;
   if (!navigator.geolocation) { setState('gps', 'not available', 'bad'); return; }
@@ -205,9 +350,12 @@ function startGps() {
   watchId = navigator.geolocation.watchPosition(pos => {
     const { latitude, longitude, accuracy } = pos.coords;
     latest = { lat: latitude, lon: longitude, acc: accuracy };
+    here = { lat: latitude, lon: longitude };
     setState('gps', 'on', 'ok');
     setState('acc', '±' + Math.round(accuracy) + ' m', accuracy <= 10 ? 'ok' : accuracy <= 25 ? 'warn' : 'bad');
     pump();
+    drawMap();
+    if (!connected) updateLocalDistances();
   }, err => {
     setState('gps', err.code === 1 ? 'permission denied' : 'error', 'bad');
     log('GPS: ' + err.message + (err.code === 1 ? ' – allow location for this browser in Settings' : ''));
@@ -227,12 +375,28 @@ async function keepAwake() {
   } catch (e) { log('Tip: set Auto-Lock to Never while playing'); }
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && device && !wakeLock) keepAwake();
+  if (document.visibilityState === 'visible' && (device || phoneOnly) && !wakeLock) keepAwake();
 });
 
+function stepHole(d) {
+  if (cmdChar) { sendCmd(d > 0 ? CMD_NEXT : CMD_PREV); return; }
+  const nums = course ? course.holes.map(h => h.hole) : [];
+  const i = nums.indexOf(viewHole);
+  if (i >= 0 && nums[i + d] !== undefined) showHole(nums[i + d]);
+}
+
 $('connect').addEventListener('click', connect);
-$('next').addEventListener('click', () => sendCmd(1));
-$('prev').addEventListener('click', () => sendCmd(2));
+$('next').addEventListener('click', () => stepHole(1));
+$('prev').addEventListener('click', () => stepHole(-1));
+$('showOnOtto').addEventListener('click', () => { sendCmd(CMD_SET, viewHole); });
+$('phoneOnly').addEventListener('click', () => {
+  phoneOnly = true;
+  $('phoneOnly').textContent = 'Phone-only ranging on';
+  $('phoneOnly').disabled = true;
+  startGps();
+  keepAwake();
+});
+loadCourse();
 </script>
 </body>
 </html>
