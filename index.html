@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f3d2e">
+<title>OTTO</title>
+<style>
+  :root { --bg:#0f3d2e; --card:#16523d; --ink:#f4f7f2; --muted:#a9c7b8; --accent:#9be7b4; --warn:#ffcf70; --bad:#ff8a80; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; background:var(--bg); color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  main { max-width:480px; margin:0 auto; padding:calc(16px + env(safe-area-inset-top)) 16px 24px; }
+  header { display:flex; align-items:baseline; justify-content:space-between; }
+  h1 { font-size:28px; letter-spacing:4px; margin:0; }
+  .sub { color:var(--muted); font-size:13px; }
+  .card { background:var(--card); border-radius:18px; padding:18px; margin-top:14px; }
+  .hole { display:flex; justify-content:space-between; font-size:22px; font-weight:700; }
+  .par { color:var(--muted); font-weight:600; }
+  .big { font-size:96px; font-weight:800; text-align:center; line-height:1; margin:14px 0 4px;
+    font-variant-numeric:tabular-nums; }
+  .big small { font-size:22px; color:var(--muted); font-weight:600; margin-left:4px; }
+  .fb { display:flex; justify-content:space-between; font-size:20px; color:var(--muted);
+    font-variant-numeric:tabular-nums; }
+  .fb b { color:var(--ink); }
+  .row { display:flex; gap:10px; margin-top:14px; }
+  button { flex:1; font:inherit; font-size:18px; font-weight:700; border:0; border-radius:14px;
+    padding:16px; background:var(--accent); color:#0b2a20; }
+  button.secondary { background:#245f49; color:var(--ink); }
+  button:disabled { opacity:.4; }
+  .status { display:grid; grid-template-columns:auto 1fr; gap:6px 12px; font-size:14px; }
+  .status dt { color:var(--muted); }
+  .status dd { margin:0; text-align:right; }
+  .ok { color:var(--accent); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+  .note { font-size:13px; color:var(--muted); line-height:1.45; margin-top:14px; }
+  #log { font:12px ui-monospace,Menlo,monospace; color:var(--muted); white-space:pre-wrap;
+    max-height:120px; overflow:auto; margin-top:10px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>OTTO</h1>
+    <span class="sub">phone link</span>
+  </header>
+
+  <section class="card" aria-live="polite">
+    <div class="hole"><span id="hole">HOLE –</span><span class="par" id="par"></span></div>
+    <div class="big"><span id="centre">–</span><small>yd</small></div>
+    <div class="fb"><span>Front <b id="front">–</b></span><span>Back <b id="back">–</b></span></div>
+  </section>
+
+  <div class="row">
+    <button id="connect">Connect to OTTO</button>
+  </div>
+  <div class="row">
+    <button class="secondary" id="prev" disabled>◀ Prev hole</button>
+    <button class="secondary" id="next" disabled>Next hole ▶</button>
+  </div>
+
+  <section class="card">
+    <dl class="status">
+      <dt>Bluetooth</dt><dd id="bt" class="bad">not connected</dd>
+      <dt>Phone GPS</dt><dd id="gps" class="bad">off</dd>
+      <dt>Accuracy</dt><dd id="acc">–</dd>
+      <dt>Sent to OTTO</dt><dd id="sent">0</dd>
+    </dl>
+    <div id="log"></div>
+  </section>
+
+  <p class="note">
+    Keep this page open with the screen on while you play: iPhones pause location and Bluetooth
+    for pages in the background. On iPhone, open this page in the <b>Bluefy</b> browser
+    (Safari has no Web Bluetooth). Course data: © OpenStreetMap contributors.
+  </p>
+</main>
+
+<script>
+// Must match the UUIDs in OTTO_Firmware.ino
+const SVC    = '7a1f0001-0770-4f75-8d6e-6f74746f0001';
+const LOC    = '7a1f0002-0770-4f75-8d6e-6f74746f0001';
+const CMD    = '7a1f0003-0770-4f75-8d6e-6f74746f0001';
+const STATUS = '7a1f0004-0770-4f75-8d6e-6f74746f0001';
+
+const $ = id => document.getElementById(id);
+let device = null, locChar = null, cmdChar = null;
+let watchId = null, latest = null, busy = false, sentCount = 0, wakeLock = null;
+
+function log(msg) {
+  const t = new Date().toLocaleTimeString();
+  const el = $('log');
+  el.textContent = `${t} ${msg}\n` + el.textContent.slice(0, 2000);
+}
+function setState(id, text, cls) { const el = $(id); el.textContent = text; el.className = cls || ''; }
+
+// ---- Bluetooth ----------------------------------------------------------
+async function connect() {
+  if (!navigator.bluetooth) {
+    log('This browser has no Web Bluetooth. On iPhone use the Bluefy app.');
+    setState('bt', 'not supported here', 'bad');
+    return;
+  }
+  try {
+    setState('bt', 'searching…', 'warn');
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ namePrefix: 'OTTO' }, { services: [SVC] }],
+      optionalServices: [SVC],
+    });
+    device.addEventListener('gattserverdisconnected', onDisconnected);
+    await openGatt();
+    startGps();
+    keepAwake();
+  } catch (e) {
+    setState('bt', 'not connected', 'bad');
+    log('Connect failed: ' + e.message);
+  }
+}
+
+async function openGatt() {
+  setState('bt', 'connecting…', 'warn');
+  const server = await device.gatt.connect();
+  const svc = await server.getPrimaryService(SVC);
+  locChar = await svc.getCharacteristic(LOC);
+  cmdChar = await svc.getCharacteristic(CMD);
+  const st = await svc.getCharacteristic(STATUS);
+  st.addEventListener('characteristicvaluechanged', e => showStatus(new TextDecoder().decode(e.target.value)));
+  await st.startNotifications();
+  setState('bt', 'connected', 'ok');
+  $('connect').textContent = 'Connected';
+  $('connect').disabled = true;
+  $('prev').disabled = $('next').disabled = false;
+  log('Connected to ' + (device.name || 'OTTO'));
+}
+
+async function onDisconnected() {
+  locChar = cmdChar = null;
+  $('prev').disabled = $('next').disabled = true;
+  setState('bt', 'reconnecting…', 'warn');
+  log('Disconnected – trying to reconnect');
+  for (let i = 0; i < 5 && device; i++) {
+    try { await openGatt(); return; }
+    catch (e) { await new Promise(r => setTimeout(r, 2000)); }
+  }
+  setState('bt', 'not connected', 'bad');
+  $('connect').textContent = 'Reconnect to OTTO';
+  $('connect').disabled = false;
+}
+
+async function write(char, bytes) {
+  if (char.writeValueWithoutResponse) {
+    try { return await char.writeValueWithoutResponse(bytes); } catch (e) { /* fall through */ }
+  }
+  return char.writeValue(bytes);
+}
+
+// 10 bytes, little-endian: int32 lat*1e7, int32 lon*1e7, uint16 accuracy (m)
+function packLocation(lat, lon, acc) {
+  const b = new ArrayBuffer(10), v = new DataView(b);
+  v.setInt32(0, Math.round(lat * 1e7), true);
+  v.setInt32(4, Math.round(lon * 1e7), true);
+  v.setUint16(8, Math.min(65535, Math.round(acc || 0)), true);
+  return b;
+}
+
+// Only one BLE write at a time; always send the newest position.
+async function pump() {
+  if (busy || !latest || !locChar) return;
+  busy = true;
+  const p = latest; latest = null;
+  try {
+    await write(locChar, packLocation(p.lat, p.lon, p.acc));
+    $('sent').textContent = ++sentCount;
+  } catch (e) {
+    log('Send failed: ' + e.message);
+  } finally {
+    busy = false;
+    if (latest) pump();
+  }
+}
+
+async function sendCmd(code) {
+  if (!cmdChar) return;
+  try { await write(cmdChar, new Uint8Array([code])); }
+  catch (e) { log('Command failed: ' + e.message); }
+}
+
+function showStatus(s) {
+  const p = s.split(',');
+  if (p[0] === 'nofix') {
+    $('hole').textContent = 'HOLE ' + p[1];
+    $('centre').textContent = '–'; $('front').textContent = '–'; $('back').textContent = '–';
+    return;
+  }
+  const [hole, par, c, f, b] = p;
+  $('hole').textContent = 'HOLE ' + hole;
+  $('par').textContent = par !== '0' ? 'PAR ' + par : '';
+  $('centre').textContent = c; $('front').textContent = f; $('back').textContent = b;
+}
+
+// ---- Phone GPS ----------------------------------------------------------
+function startGps() {
+  if (watchId !== null) return;
+  if (!navigator.geolocation) { setState('gps', 'not available', 'bad'); return; }
+  setState('gps', 'starting…', 'warn');
+  watchId = navigator.geolocation.watchPosition(pos => {
+    const { latitude, longitude, accuracy } = pos.coords;
+    latest = { lat: latitude, lon: longitude, acc: accuracy };
+    setState('gps', 'on', 'ok');
+    setState('acc', '±' + Math.round(accuracy) + ' m', accuracy <= 10 ? 'ok' : accuracy <= 25 ? 'warn' : 'bad');
+    pump();
+  }, err => {
+    setState('gps', err.code === 1 ? 'permission denied' : 'error', 'bad');
+    log('GPS: ' + err.message + (err.code === 1 ? ' – allow location for this browser in Settings' : ''));
+  }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+}
+
+// ---- Keep the screen on (where supported) ---------------------------------
+async function keepAwake() {
+  try {
+    if ('wakeLock' in navigator) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+      log('Screen will stay on');
+    } else {
+      log('Tip: set Auto-Lock to Never while playing');
+    }
+  } catch (e) { log('Tip: set Auto-Lock to Never while playing'); }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && device && !wakeLock) keepAwake();
+});
+
+$('connect').addEventListener('click', connect);
+$('next').addEventListener('click', () => sendCmd(1));
+$('prev').addEventListener('click', () => sendCmd(2));
+</script>
+</body>
+</html>
